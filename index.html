@@ -8,6 +8,16 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12171f">
+<title>Chiusura cassa</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg:#12171f; --panel:#19202a; --field:#202938; --line:#2c3748;
@@ -114,6 +124,220 @@
   }
   @media (prefers-reduced-motion:reduce){ *{ transition:none !important; scroll-behavior:auto !important; } }
 </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Chiusura cassa</h1>
+    <span class="sub">Riepilogo giornaliero</span>
+  </header>
+ 
+  <div class="layout">
+    <div class="col">
+      <section>
+        <div class="sec-head"><h2>Dati della giornata</h2></div>
+        <div class="two">
+          <div class="field"><label for="data">Data</label><input type="date" id="data" required></div>
+          <div class="field"><label for="fondo">Fondo cassa (€)</label><input type="number" id="fondo" placeholder="0.00" step="0.01" min="0" inputmode="decimal" required></div>
+        </div>
+      </section>
+ 
+      <div class="counts">
+        <section>
+          <div class="sec-head"><h2>Monete</h2><span class="sec-total" id="tMonete">€ 0,00</span></div>
+          <div id="listMonete"></div>
+        </section>
+        <section>
+          <div class="sec-head"><h2>Banconote</h2><span class="sec-total" id="tBanconote">€ 0,00</span></div>
+          <div id="listBanconote"></div>
+        </section>
+      </div>
+ 
+      <section>
+        <div class="sec-head"><h2>Incasso POS</h2></div>
+        <div class="one"><div class="field"><label for="pos">Totale POS (€)</label><input type="number" id="pos" placeholder="0.00" step="0.01" min="0" inputmode="decimal" required></div></div>
+      </section>
+    </div>
+ 
+    <aside>
+      <div class="live" aria-label="Anteprima conteggio">
+        <div><span>Monete</span><b id="lMonete">€ 0,00</b></div>
+        <div><span>Banconote</span><b id="lBanconote">€ 0,00</b></div>
+        <div class="grand"><span>Contante contato</span><b id="lCount">€ 0,00</b></div>
+      </div>
+ 
+      <p id="errMsg" role="alert">Compila tutti i campi evidenziati prima di calcolare.</p>
+      <div class="actions">
+        <button class="primary" onclick="calcola()">Calcola chiusura</button>
+        <button class="ghost" onclick="azzera()" title="Svuota tutti i campi">Azzera</button>
+      </div>
+ 
+      <div id="results" aria-live="polite">
+        <div class="receipt">
+          <div class="r-date" id="rData"></div>
+          <div class="r-label">Guadagno totale</div>
+          <div class="r-total" id="rTotale">€ 0,00</div>
+          <div class="r-line first"><span>Guadagno contante</span><b id="rContante">€ 0,00</b></div>
+          <div class="r-line"><span>Guadagno POS</span><b id="rPOS">€ 0,00</b></div>
+        </div>
+        <button class="btn-mail" id="btnMail" onclick="inviaMail()">Invia report via email</button>
+      </div>
+    </aside>
+  </div>
+</div>
+ 
+<div id="toast" role="status" aria-live="polite"></div>
+ 
+<script>
+  const MONETE = [['m001','1 cent',0.01],['m002','2 cent',0.02],['m005','5 cent',0.05],['m010','10 cent',0.10],
+                  ['m020','20 cent',0.20],['m050','50 cent',0.50],['m100','1 €',1],['m200','2 €',2]];
+  const BANCONOTE = [['b005','5 €',5],['b010','10 €',10],['b020','20 €',20],['b050','50 €',50],
+                     ['b100','100 €',100],['b200','200 €',200],['b500','500 €',500]];
+ 
+  const IDS = ['data','fondo',...MONETE.map(x=>x[0]),...BANCONOTE.map(x=>x[0]),'pos'];
+  const $ = id => document.getElementById(id);
+  const g = id => parseFloat($(id).value) || 0;
+  const fmt = n => '€\u00a0' + n.toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2});
+ 
+  function build(list, rows){
+    $(list).innerHTML = rows.map(([id,label]) =>
+      `<div class="row"><label for="${id}">${label}</label>` +
+      `<input type="number" id="${id}" placeholder="0" step="0.01" min="0" inputmode="decimal" required>` +
+      `<span class="amt" id="s_${id}">€\u00a00,00</span></div>`).join('');
+  }
+  build('listMonete', MONETE);
+  build('listBanconote', BANCONOTE);
+ 
+  (function(){
+    const d = new Date();
+    $('data').value = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  })();
+ 
+  function aggiorna(){
+    let tm = 0, tb = 0;
+    MONETE.forEach(([id,,v]) => { const s = g(id)*v; tm += s; setAmt(id,s); });
+    BANCONOTE.forEach(([id,,v]) => { const s = g(id)*v; tb += s; setAmt(id,s); });
+    $('tMonete').textContent = $('lMonete').textContent = fmt(tm);
+    $('tBanconote').textContent = $('lBanconote').textContent = fmt(tb);
+    $('lCount').textContent = fmt(tm + tb);
+  }
+  function setAmt(id, s){
+    const el = $('s_'+id);
+    el.textContent = fmt(s);
+    el.classList.toggle('on', s > 0);
+  }
+ 
+  let lastTotale=0, lastContante=0, lastPOS=0, lastData='';
+ 
+  function valida(){
+    let ok = true, first = null;
+    IDS.forEach(id => {
+      const el = $(id);
+      const vuoto = el.value.trim() === '';
+      el.classList.toggle('error', vuoto);
+      if(vuoto){ ok = false; if(!first) first = el; }
+    });
+    if(first) first.focus();
+    return ok;
+  }
+ 
+  IDS.forEach((id, i) => {
+    const el = $(id);
+    el.addEventListener('input', () => {
+      if(el.value.trim() !== ''){
+        el.classList.remove('error');
+        if(!document.querySelector('input.error')) $('errMsg').classList.remove('visible');
+      }
+      aggiorna();
+    });
+    el.addEventListener('focus', () => { if(el.type === 'number') setTimeout(() => el.select(), 0); });
+    el.addEventListener('wheel', () => el.blur(), {passive:true});   // evita cambi accidentali con la rotella
+    el.addEventListener('keydown', e => {
+      if(e.key !== 'Enter') return;
+      e.preventDefault();
+      if(i < IDS.length-1) $(IDS[i+1]).focus(); else calcola();
+    });
+  });
+ 
+  function calcola(){
+    if(!valida()){ $('errMsg').classList.add('visible'); return; }
+    $('errMsg').classList.remove('visible');
+ 
+    const monete = MONETE.reduce((s,[id,,v]) => s + g(id)*v, 0);
+    const banconote = BANCONOTE.reduce((s,[id,,v]) => s + g(id)*v, 0);
+    const fondo = g('fondo');
+    const pos = g('pos');
+ 
+    const contante = monete + banconote - fondo;
+    const totale = contante + pos;
+ 
+    lastTotale = totale; lastContante = contante; lastPOS = pos; lastData = $('data').value;
+ 
+    $('rTotale').textContent = fmt(totale);
+    $('rContante').textContent = fmt(contante);
+    $('rPOS').textContent = fmt(pos);
+    $('rTotale').classList.toggle('neg', totale < 0);
+    $('rContante').classList.toggle('neg', contante < 0);
+    $('rData').textContent = lastData ? new Date(lastData+'T12:00:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'}) : '';
+ 
+    $('results').classList.add('visible');
+    $('btnMail').disabled = false;
+    $('results').scrollIntoView({behavior:'smooth', block:'nearest'});
+  }
+ 
+  function azzera(){
+    if(!confirm('Svuotare tutti i campi?')) return;
+    IDS.forEach(id => { if(id !== 'data') $(id).value = ''; $(id).classList.remove('error'); });
+    $('errMsg').classList.remove('visible');
+    $('results').classList.remove('visible');
+    aggiorna();
+    window.scrollTo({top:0});
+    $('fondo').focus();
+  }
+ 
+  let toastTimer;
+  function showToast(msg, type){
+    const t = $('toast');
+    t.textContent = msg;
+    t.className = 'show ' + type;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.className = ''; }, 3500);
+  }
+ 
+const SHEET_URL   = 'https://script.google.com/macros/s/AKfycbxJMmFnfsH30kRxiWWWEH1o7Q--MUZTN--IQ-puFbPdlNc9TIpwDCwhLzK-_5SpZZQr/exec';
+const SHEET_TOKEN = 'Rerogeda1234!';   // identico al TOKEN dello script
+
+async function inviaMail(){
+  const btn = $('btnMail');
+  btn.disabled = true;
+  btn.textContent = 'Invio in corso…';
+
+  const r2 = n => Math.round(n*100)/100;
+
+  try {
+    const res = await fetch(SHEET_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `token=${encodeURIComponent(SHEET_TOKEN)}` +
+            `&dataISO=${encodeURIComponent(lastData)}` +
+            `&totale=${r2(lastTotale)}&contante=${r2(lastContante)}&pos=${r2(lastPOS)}`
+    });
+    const t = (await res.text()).trim();
+
+    if(t === 'ok')                          showToast('Report inviato via email e salvato nel foglio', 'success');
+    else if(t === 'foglio-ok-mail-errore')  showToast('Foglio aggiornato, ma l’email non è partita', 'fail');
+    else                                    showToast('Errore: ' + t, 'fail');
+  } catch(e){
+    showToast('Invio non riuscito. Controlla la connessione e riprova.', 'fail');
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Invia report via email';
+}
+</script>
+</body>
+</html>
+ 
 </head>
 <body>
 <div class="wrap">
